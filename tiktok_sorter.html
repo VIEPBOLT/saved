@@ -1,0 +1,143 @@
+<!doctype html>
+<html lang="ar" dir="rtl">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<title>المحفوظات</title>
+<style>
+*{box-sizing:border-box;margin:0;padding:0;-webkit-tap-highlight-color:transparent}
+html,body{height:100%;overflow:hidden;overscroll-behavior:none;background:#000;color:#fff;font-family:system-ui,sans-serif}
+#app{position:fixed;inset:0;display:flex;flex-direction:column;padding:env(safe-area-inset-top,0) 0 env(safe-area-inset-bottom,0)}
+header,nav{display:flex;justify-content:center;align-items:center;flex-wrap:wrap;gap:8px;padding:8px}
+header span{color:#aaa;font-size:13px}
+#stage{flex:1;min-height:0;position:relative;touch-action:none;user-select:none;-webkit-user-select:none}
+#box{position:absolute;inset:0;margin:auto;width:min(100%,56vh);height:100%}
+iframe{width:100%;height:100%;border:0}
+#swipe{position:absolute;left:0;top:0;bottom:90px;width:28%}
+#rail{position:absolute;right:8px;bottom:100px;display:flex;flex-direction:column;gap:14px}
+.act{background:none;border:0;color:#fff;font:700 13px system-ui;width:60px;text-shadow:0 1px 3px #000;cursor:pointer}
+.act i{display:grid;place-items:center;width:54px;height:54px;margin:0 auto 4px;border-radius:50%;background:rgba(30,30,30,.75)}
+.act svg{width:28px;height:28px;fill:none;stroke:currentColor;stroke-width:2;stroke-linejoin:round;stroke-linecap:round}
+nav button,label{background:#222;color:#fff;border:0;border-radius:8px;padding:10px 12px;font:600 13px system-ui;cursor:pointer}
+#toast{position:absolute;top:10px;left:50%;transform:translateX(-50%);background:#000c;padding:8px 14px;border-radius:20px;white-space:nowrap;pointer-events:none}
+#toast:empty,[hidden]{display:none!important}
+#start{position:absolute;inset:0;background:#000;display:flex;flex-direction:column;justify-content:center;align-items:center;gap:16px;padding:24px;text-align:center}
+#start label{background:#fe2c55;font-size:16px;padding:14px 20px}
+</style>
+</head>
+<body>
+<div id="app">
+<header><b>المحفوظات</b><span id="count"></span></header>
+<div id="stage">
+  <div id="box">
+    <iframe id="player" allow="autoplay; fullscreen; encrypted-media" title="مشغل الفيديو"></iframe>
+    <div id="swipe"></div>
+    <div id="rail">
+      <button class="act" onclick="mark('d')"><i style="color:#ff4d6a"><svg viewBox="0 0 24 24"><path d="M4 7h16M9 7V4h6v3M6 7l1 13h10l1-13"/></svg></i>حذف</button>
+      <button class="act" onclick="mark('f')"><i style="color:#ffc23d"><svg viewBox="0 0 24 24"><path d="M3 5h18l-7 8v6l-4-2v-4z"/></svg></i>تصفية</button>
+      <button class="act" onclick="mark('s')"><i style="color:#3ee6b0"><svg viewBox="0 0 24 24"><path d="M6 3h12v18l-6-4-6 4z"/></svg></i>حفظ</button>
+    </div>
+  </div>
+  <div id="toast"></div>
+  <div id="start">
+    <p>اختر ملف «الفيديوهات المفضلة.txt» من بيانات تيك توك</p>
+    <label for="file">اختيار الملف</label>
+  </div>
+</div>
+<nav>
+  <button onclick="dl('المحفوظة.txt',list('s'))">تنزيل المحفوظة <b id="ns">0</b></button>
+  <button onclick="dl('التصفية.txt',list('f'))">تنزيل التصفية <b id="nf">0</b></button>
+  <button onclick="undoLast()">تراجع</button>
+  <button onclick="backup()">نسخة احتياطية</button>
+  <label for="file">استيراد</label>
+</nav>
+</div>
+<input type="file" id="file" accept=".txt,.json" hidden>
+<script>
+const $=id=>document.getElementById(id), TT='https://www.tiktok.com';
+const get=k=>{try{return localStorage.getItem(k)||''}catch(e){return ''}};
+let ids=get('tk_ids').split(',').filter(Boolean), m=get('tk_m').split(''), cur=+get('tk_cur')||0;
+let hist=[], undos=[], sound=false, playing=true, timer, y0=null, target;
+
+function toast(t){$('toast').textContent=t;clearTimeout(timer);timer=setTimeout(()=>$('toast').textContent='',2200)}
+function set(k,v){try{localStorage.setItem(k,v)}catch(e){toast('تعذر الحفظ، نزّل نسخة احتياطية')}}
+function save(){set('tk_m',m.join(''));set('tk_cur',cur)}
+function next(from){for(let k=1;k<=ids.length;k++){const i=(from+k)%ids.length;if(m[i]==='.')return i}return -1}
+
+function ui(){
+  const c={'.':0,s:0,f:0,d:0};m.forEach(x=>c[x]++);
+  const tag={s:'، هذا المقطع محفوظ',f:'، هذا المقطع في التصفية',d:'، هذا المقطع محذوف'}[m[cur]]||'';
+  $('count').textContent='بقي '+c['.']+' من '+ids.length+tag;
+  $('ns').textContent=c.s;$('nf').textContent=c.f;
+}
+function show(i){
+  cur=i;playing=true;
+  const old=$('player'), f=old.cloneNode();
+  f.src=TT+'/player/v1/'+ids[i]+'?autoplay=1&loop=1&rel=0&music_info=1&description=1';
+  old.replaceWith(f);save();ui();
+}
+function start(){
+  if(!ids.length)return;
+  $('start').hidden=true;
+  let i=m[cur]==='.'?cur:next(cur);
+  show(i<0?0:i);
+}
+function mark(v){
+  if(!ids.length)return;
+  undos.push([cur,m[cur]]);m[cur]=v;
+  toast({d:'تم الحذف',f:'نُقل إلى التصفية',s:'تم الحفظ'}[v]);
+  const i=next(cur);
+  if(i<0){save();ui();toast('انتهيت من كل المقاطع');return}
+  hist.push(cur);show(i);
+}
+function skip(){const i=next(cur);if(i>=0&&i!==cur){hist.push(cur);show(i)}}
+function back(){if(hist.length)show(hist.pop())}
+function undoLast(){const u=undos.pop();if(!u)return toast('لا يوجد ما يمكن التراجع عنه');m[u[0]]=u[1];show(u[0])}
+
+function list(v){return ids.filter((_,i)=>m[i]===v).map(id=>'https://www.tiktokv.com/share/video/'+id+'/').join('\n')}
+function dl(name,text){
+  const a=document.createElement('a');
+  a.href=URL.createObjectURL(new Blob([text],{type:'text/plain;charset=utf-8'}));
+  a.download=name;document.body.appendChild(a);a.click();a.remove();
+}
+function backup(){dl('tiktok_backup.json',JSON.stringify({tkBackup:1,ids,m:m.join(''),cur}))}
+
+$('file').onchange=async e=>{
+  const file=e.target.files[0];if(!file)return;
+  const t=await file.text();e.target.value='';
+  let j;try{j=JSON.parse(t)}catch(err){}
+  if(j&&j.tkBackup){ids=j.ids;m=j.m.split('');cur=j.cur}
+  else{
+    const have=new Set(ids);let n=0;
+    for(const x of t.matchAll(/(?:video|photo)\/(\d{15,21})/g))
+      if(!have.has(x[1])){have.add(x[1]);ids.push(x[1]);m.push('.');n++}
+    if(!n)return toast('لا توجد روابط جديدة في الملف');
+  }
+  hist=[];undos=[];set('tk_ids',ids.join(','));save();start();
+};
+
+const post=type=>$('player').contentWindow.postMessage({'x-tiktok-player':true,type},TT);
+addEventListener('message',e=>{
+  const d=e.data;
+  if(e.origin!==TT||e.source!==$('player').contentWindow||!d||!d['x-tiktok-player'])return;
+  if(d.type==='onPlayerReady'&&sound)post('unMute');
+  if(d.type==='onMute'&&d.value===false)sound=true;
+  if(d.type==='onStateChange')playing=d.value===1;
+  if(d.type==='onPlayerError'&&!JSON.stringify(d.value||'').includes('3002'))toast('المقطع غير متوفر');
+});
+
+$('stage').onpointerdown=e=>{if(e.target.closest('button,label'))return;y0=e.clientY;target=e.target};
+$('stage').onpointerup=e=>{
+  if(y0===null)return;
+  const dy=e.clientY-y0;y0=null;
+  if(dy<-50)skip();else if(dy>50)back();
+  else if(target.id==='swipe')post(playing?'pause':'play');
+};
+addEventListener('keydown',e=>{
+  const k={'1':()=>mark('d'),'2':()=>mark('f'),'3':()=>mark('s'),ArrowDown:skip,ArrowUp:back,z:undoLast}[e.key];
+  if(k){e.preventDefault();k()}
+});
+start();
+</script>
+</body>
+</html>
